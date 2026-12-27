@@ -154,8 +154,8 @@ test('Mermaid export returns null for an empty graph', () => {
 
 test('Mermaid includes optional edge labels without breaking the pipe delimiter', () => {
   const nodes = [mermaidNode('app', 'project', 'App'), mermaidNode('db', 'database', 'Database')]
-  const result = makeTopologyMermaid(nodes, [{ source: 'app', target: 'db', label: 'SQL | "quoted" <tag>' }])
-  assert.match(result!, /n0 -->\|SQL #124; #34;quoted#34; #60;tag#62;\| n1/)
+  const result = makeTopologyMermaid(nodes, [{ source: 'app', target: 'db', label: 'SQL (TLS) | "quoted" <tag>' }])
+  assert.match(result!, /n0 -->\|"SQL \(TLS\) #124; #34;quoted#34; #60;tag#62;"\| n1/)
   assert.match(makeTopologyMermaid(nodes, [{ source: 'app', target: 'db' }])!, /n0 --> n1/)
 })
 

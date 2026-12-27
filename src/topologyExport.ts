@@ -65,7 +65,7 @@ export function makeTopologyMermaid(nodes: MermaidNode[], edges: ExportEdge[], d
     if (!from || !to || seen.has(`${from}->${to}`)) continue
     seen.add(`${from}->${to}`)
     const text = mermaidLabel(label ?? '').replace(/\|/g, '#124;')
-    lines.push(`  ${from} -->${text ? `|${text}|` : ''} ${to}`)
+    lines.push(`  ${from} -->${text ? `|"${text}"|` : ''} ${to}`)
   }
   lines.push('```', '')
   return lines.join('\n')

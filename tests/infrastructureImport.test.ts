@@ -300,3 +300,9 @@ test('Dockerfiles are recognized by file name and when pasted', async () => {
   assert.equal((await parsePastedInfrastructure('ARG V=1\nFROM python:$V')).stack, 'Python')
   assert.equal((await parsePastedInfrastructure('services: { web: { image: node } }')).stack, 'Docker Compose')
 })
+
+test('quoted heredoc-like command arguments do not hide later stages', () => {
+  const preview = parseDockerfile("FROM node AS build\nRUN echo '<<EOF'\nFROM nginx\nEXPOSE 80")
+  assert.equal(preview.stack, 'Node.js + Nginx')
+  assert.deepEqual(preview.nodes[0].ports, ['80'])
+})

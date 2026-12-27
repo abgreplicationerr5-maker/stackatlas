@@ -305,7 +305,9 @@ function dockerInstructions(text: string): string[] {
     current += trimmed
     instructions.push(current)
     if (/^(?:RUN|COPY|ADD)\s/i.test(current)) {
-      heredocs = [...current.matchAll(/(?<!<)<<-?(["']?)([A-Za-z_]\w*)\1/g)].map((match) => match[2])
+      // Quoted strings and escaped characters are command arguments, not heredoc operators.
+      const tokens = current.matchAll(/\\.|"(?:\\.|[^"\\])*"|'[^']*'|(?<!<)<<-?(["']?)([A-Za-z_]\w*)\1/g)
+      heredocs = Array.from(tokens, (match) => match[2]).filter((delimiter) => delimiter !== undefined)
     }
     current = ''
   }

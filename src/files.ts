@@ -244,7 +244,7 @@ export function escapeCsvCell(value: string | number | null | undefined): string
   if (value === null || value === undefined) return ''
   const raw = String(value)
   if (!raw) return ''
-  const safe = typeof value === 'string' && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+  const safe = typeof value === 'string' && /^[\t\r\n]|^\s*[=+@-]/u.test(raw) ? `'${raw}` : raw
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
 }
 

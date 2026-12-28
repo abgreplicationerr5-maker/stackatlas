@@ -1,4 +1,4 @@
-import { resourceNameLimit, shortTextLimit, type Database, type Project, type Resource, type Service } from './model'
+import { contextLimit, resourceNameLimit, shortTextLimit, type Database, type Project, type Resource, type Service } from './model'
 
 export const infrastructureFileLimit = 1024 * 1024
 export const infrastructureNodeLimit = 100
@@ -375,7 +375,17 @@ function ormUrlEngine(text: string): Database['engine'] | undefined {
 }
 
 function withTables(engine: Database['engine'], tables: string[]): NodeSpec {
-  const unique = [...new Set(tables)].slice(0, infrastructureNodeLimit)
+  const unique: string[] = []
+  // Leave space in saved notes for the translated label and truncation marker.
+  let remaining = contextLimit - 100
+  for (const table of new Set(tables)) {
+    if (unique.length >= infrastructureNodeLimit || table.length + 2 > remaining) {
+      unique.push('…')
+      break
+    }
+    unique.push(table)
+    remaining -= table.length + 2
+  }
   return unique.length
     ? { kind: 'database', name: engine, engine, tables: unique }
     : { kind: 'database', name: engine, engine }
@@ -460,6 +470,9 @@ export async function parsePastedInfrastructure(text: string): Promise<Detected>
   const first = text.split(/\r?\n/).find((line) => /^\s*[^#\s]/.test(line))?.trimStart()
   if (!first) throw new InfrastructureImportError('empty')
   if (first.startsWith('{')) return parsePackageJson(text)
+  if (/^(?:export\s+)?[\w]+\s*=/.test(first)) return parseEnvExample(text)
+  if (/^(?:FROM|ARG)\s+[^:\s]/i.test(first) && !/^from\s+[\w.]+\s+import\s/.test(first)) return parseDockerfile(text)
+  if (/^[\w.-]+\s*:/.test(first)) return { stack: 'Docker Compose', nodes: await parseCompose(text) }
   if (/\b(?:datasource|generator)\s+[A-Za-z_]\w*\s*\{|\bmodel\s+[A-Za-z_][A-Za-z0-9_]*\s*\{/.test(text)) {
     return parsePrismaSchema(text)
   }
@@ -469,8 +482,6 @@ export async function parsePastedInfrastructure(text: string): Promise<Detected>
   if (/\b__tablename__\b|\bfrom\s+sqlalchemy\b|\bimport\s+sqlalchemy\b|\bclass\s+\w+\([^)]*(?:Base|DeclarativeBase|db\.Model|SQLModel)[^)]*\)\s*:/.test(text)) {
     return parseSqlAlchemyModels(text)
   }
-  if (/^(?:export\s+)?[\w]+\s*=/.test(first)) return parseEnvExample(text)
-  if (/^(?:FROM|ARG)\s+[^:\s]/i.test(first)) return parseDockerfile(text)
   return { stack: 'Docker Compose', nodes: await parseCompose(text) }
 }
 

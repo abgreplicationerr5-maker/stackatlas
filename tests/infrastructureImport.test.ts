@@ -390,3 +390,19 @@ class AuditLog(Base):
   assert.equal((await parsePastedInfrastructure(pyModels)).stack, 'SQLAlchemy')
   assert.throws(() => parseSqlAlchemyModels('print("hello")'), { code: 'format' })
 })
+
+test('ORM hints in values and comments do not reroute established paste formats', async () => {
+  const compose = 'services:\n  db:\n    image: postgres\n    environment:\n      DOC: "from sqlalchemy import Column"'
+  assert.deepEqual(await parsePastedInfrastructure(compose), { stack: 'Docker Compose', nodes: await parseCompose(compose) })
+  const env = 'DATABASE_URL=postgres://localhost/app\n# from sqlalchemy import Column'
+  assert.deepEqual(await parsePastedInfrastructure(env), parseEnvExample(env))
+  const docker = 'FROM node:22\n# from sqlalchemy import Column'
+  assert.deepEqual(await parsePastedInfrastructure(docker), parseDockerfile(docker))
+})
+
+test('long ORM previews produce resources that pass the export schema', () => {
+  const schema = Array.from({ length: 100 }, (_, i) => `model Model${i}_${'x'.repeat(100)} { id Int }`).join('\n')
+  const detected = parsePrismaSchema(schema)
+  const resources = makeInfrastructureResources(detected.nodes, 'Large schema', detected.stack, 'Local')
+  assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
+})

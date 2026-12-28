@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { ArrowRight, Bell, CalendarDays, CircleDollarSign, Clock3, Database, Layers3, Plus } from 'lucide-react'
+import { ArrowRight, Bell, CalendarDays, CircleDollarSign, Clock3, Database, Download, Layers3, Plus } from 'lucide-react'
 import { byRecentActivity, currencies, daysUntil, getStatus, isRenewal, kindLabels, renewalDate, type Currency, type Renewal, type Resource, type ResourceKind } from './model'
-import { exportAllRenewals, exportReminder } from './files'
+import { exportAllRenewals, exportReminder, exportRenewalsCsv } from './files'
 import { recurringCosts } from './costs'
 import { CostWhatIf } from './CostWhatIf'
 import { demoText } from './demo'
@@ -114,6 +114,9 @@ export function Renewals({ resources, today, inspect, create, notifications, ena
         <p id="workspace-currency-help">{t('All recurring costs use this currency. Changing it keeps the saved amounts.')}</p>
         <button type="button" className="button" disabled={!exportable.length} onClick={() => exportAllRenewals(exportable, t, language)}>
           <CalendarDays size={16} aria-hidden />{t('Export all renewals (.ics)')}
+        </button>
+        <button type="button" className="button" disabled={!exportable.length} onClick={() => exportRenewalsCsv(exportable, resources, currency)}>
+          <Download size={16} aria-hidden />{t('Export CSV')}
         </button>
       </div>
       <div className="renewal-stats">

@@ -343,6 +343,7 @@ const portuguese = {
   'In {count}d': 'Em {count} d',
   '{count}d overdue': 'Vencido há {count} d',
   'Export all renewals (.ics)': 'Exportar todas as renovações (.ics)',
+  'Export CSV': 'Exportar CSV',
   'Export .ics Reminder': 'Exportar lembrete .ics',
   'Export .ics Reminder for {name}': 'Exportar lembrete .ics de {name}',
   'Repository': 'Repositório',

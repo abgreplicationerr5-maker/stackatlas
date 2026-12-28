@@ -1,5 +1,6 @@
 import { displayError, type Language, type Translator } from './i18n'
 import { defaultCurrency, exportSchema, localDate, renewalDate, stripEmptyEndpoint, type Currency, type Renewal, type Resource } from './model'
+import { renewalsCsv } from './csv'
 
 function download(content: string, name: string, type: string) {
   downloadBlob(new Blob([content], { type }), name)
@@ -237,4 +238,9 @@ export function exportReminder(resource: Renewal, t: Translator, language: Langu
 export function exportAllRenewals(resources: Renewal[], t: Translator, language: Language) {
   if (!resources.length) return
   download(renewalCalendar(resources, t, language), 'stackatlas-renewals.ics', 'text/calendar;charset=utf-8')
+}
+
+export function exportRenewalsCsv(renewals: Renewal[], resources: Resource[], currency: Currency) {
+  if (!renewals.length) return
+  download(renewalsCsv(renewals, resources, currency), 'stackatlas-renewals.csv', 'text/csv;charset=utf-8')
 }

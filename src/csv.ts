@@ -5,15 +5,31 @@ const header = ['name', 'category', 'provider', 'billing_cycle', 'amount', 'curr
 // RFC 4180: quote a field when it contains a delimiter, a quote or a line break,
 // and double each embedded quote.
 export function csvField(value: string | number) {
-  const text = String(value)
+  // Spreadsheet applications interpret formula-like text even in quoted CSV cells.
+  const text = typeof value === 'string' && /^(?:[\t\r\n]|\s*[=+@-])/.test(value)
+    ? "'" + value
+    : String(value)
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
 
 export function renewalsCsv(renewals: Renewal[], resources: Resource[], currency: string) {
-  const projectNames = new Map(resources.filter((resource) => resource.kind === 'project').map((project) => [project.id, project.name]))
+  const projects = resources.filter((resource) => resource.kind === 'project')
+  const projectNames = new Map(projects.map(project => [project.id, project.name]))
+  const databases = new Map(resources.filter(resource => resource.kind === 'database').map(db => [db.id, db]))
+  const planProjects = new Map<string, string[]>()
+  for (const project of projects) {
+    const plans = new Set(project.subscriptionIds)
+    for (const id of project.databaseIds) {
+      for (const plan of databases.get(id)?.subscriptionIds ?? []) plans.add(plan)
+    }
+    for (const plan of plans) {
+      const names = planProjects.get(plan) ?? []
+      names.push(project.name)
+      planProjects.set(plan, names)
+    }
+  }
   const rows = renewals.map((item) => {
     const domain = item.kind === 'domain'
-    const projectId = 'projectId' in item ? item.projectId : null
     return [
       item.name,
       item.kind,
@@ -22,7 +38,7 @@ export function renewalsCsv(renewals: Renewal[], resources: Resource[], currency
       domain ? item.annualCost : item.amount,
       currency,
       renewalDate(item),
-      projectId ? projectNames.get(projectId) ?? '' : '',
+      domain ? projectNames.get(item.projectId ?? '') ?? '' : (planProjects.get(item.id) ?? []).join('; '),
     ].map(csvField).join(',')
   })
   return [header.join(','), ...rows].join('\r\n') + '\r\n'

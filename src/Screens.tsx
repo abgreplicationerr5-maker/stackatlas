@@ -115,7 +115,7 @@ export function Renewals({ resources, today, inspect, create, notifications, ena
         <button type="button" className="button" disabled={!exportable.length} onClick={() => exportAllRenewals(exportable, t, language)}>
           <CalendarDays size={16} aria-hidden />{t('Export all renewals (.ics)')}
         </button>
-        <button type="button" className="button" disabled={!exportable.length} onClick={() => exportRenewalsCsv(exportable, resources, currency)}>
+        <button type="button" className="button" disabled={!allEntries.length} onClick={() => exportRenewalsCsv(allEntries, resources, currency)}>
           <Download size={16} aria-hidden />{t('Export CSV')}
         </button>
       </div>

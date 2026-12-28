@@ -20,6 +20,9 @@ test('csvField quotes delimiters, quotes and line breaks only when needed', () =
   assert.equal(csvField('plain'), 'plain')
   assert.equal(csvField(''), '')
   assert.equal(csvField(9.75), '9.75')
+  assert.equal(csvField(' =1+1'), "' =1+1")
+  assert.equal(csvField('-pending'), "'-pending")
+  assert.equal(csvField(-1), '-1')
   assert.equal(csvField('a,b'), '"a,b"')
   assert.equal(csvField('say "hi"'), '"say ""hi"""')
   assert.equal(csvField('two\r\nlines'), '"two\r\nlines"')
@@ -38,4 +41,9 @@ test('renewalsCsv writes RFC 4180 rows with project names and empty cells', () =
 test('renewalsCsv keeps an unknown project reference empty and leaves no row behind', () => {
   const csv = renewalsCsv([{ ...domain, projectId: 'missing' }], [], 'USD')
   assert.equal(csv.split('\r\n')[1], 'example.org,domain,"Example, Inc.",Annual,15,USD,2027-01-01,')
+})
+
+test('subscription rows include projects that reference a plan', () => {
+  const linked = { ...project, subscriptionIds: [plan.id] }
+  assert.match(renewalsCsv([plan], [linked, plan], 'BRL'), /,Site rebuild\r\n$/)
 })

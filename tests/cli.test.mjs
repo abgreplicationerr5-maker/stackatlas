@@ -10,9 +10,10 @@ import { fileURLToPath } from 'node:url'
 const cli = fileURLToPath(new URL('../bin/cli.js', import.meta.url))
 const distIndex = fileURLToPath(new URL('../dist/index.html', import.meta.url))
 
-function runCli(args, env = {}) {
+function runCli(args, env = {}, cwd = process.cwd()) {
   return new Promise((resolveRun, rejectRun) => {
     const child = spawn(process.execPath, [cli, ...args], {
+      cwd,
       env: { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -134,10 +135,11 @@ test('help documents doctor, --no-open, --port, --host, and the PORT environment
   assert.match(stdout, /PORT environment variable/)
 })
 
-test('--print-path prints only the resolved bundled app path and exits', async () => {
-  const expected = await expectedBundledAppPath()
+test('--print-path prints only the caller’s working directory and exits', async () => {
+  const cwd = fileURLToPath(new URL('.', import.meta.url))
+  const expected = await realpath(cwd)
   for (const args of [['--print-path'], ['doctor', '--print-path']]) {
-    const { code, stdout, stderr } = await runCli(args)
+    const { code, stdout, stderr } = await runCli(args, {}, cwd)
     assert.equal(code, 0, stderr)
     assert.equal(stderr, '')
     assert.equal(stdout.trim(), expected)

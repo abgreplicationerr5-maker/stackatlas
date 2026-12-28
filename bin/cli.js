@@ -22,7 +22,7 @@ const usage = 'Usage: stackatlas [--port <port>] [--host <host>] [--no-open] [--
   + '  --host <host>  Bind to a loopback address (localhost, 127.0.0.1, ::1, or 127.x.y.z).\n'
   + '  --no-open      Start the server without opening a browser.\n'
   + '  --export-json  Print local state and diagnostics as JSON and exit.\n'
-  + '  --print-path   Print the resolved bundled app path and exit.\n'
+  + '  --print-path   Print the working directory and exit.\n'
   + '  -h, --help     Show this help message.\n\n'
   + 'Run "stackatlas doctor" to check the Node.js version, local storage, and port status.\n'
   + 'The workspace backup itself lives in your browser IndexedDB; export it from the browser UI.'
@@ -298,7 +298,7 @@ async function main() {
   const hostConfig = resolveHost(values)
 
   if (values['print-path']) {
-    console.log((await bundledApp()).path)
+    console.log(process.cwd())
     return
   }
 

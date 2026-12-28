@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
+import { infrastructureFileLimit, makeInfrastructureResources, parseCompose, parseDockerfile, parseDrizzleSchema, parseEnvExample, parsePackageJson, parsePastedInfrastructure, parsePrismaSchema, parseSqlAlchemyModels, parseTerraformState, readInfrastructureFile } from '../src/infrastructureImport'
 import { exportSchema } from '../src/model'
 
 const redact = 'SHOULD_NOT_APPEAR'
@@ -300,4 +300,93 @@ test('Dockerfiles are recognized by file name and when pasted', async () => {
   assert.equal((await parsePastedInfrastructure(text)).stack, 'Go')
   assert.equal((await parsePastedInfrastructure('ARG V=1\nFROM python:$V')).stack, 'Python')
   assert.equal((await parsePastedInfrastructure('services: { web: { image: node } }')).stack, 'Docker Compose')
+})
+
+test('Prisma schema detection extracts engine and model names without reading credentials', async () => {
+  const prisma = `
+// model CommentedOut { id Int }
+datasource db {
+  provider = "postgresql"
+  url      = "postgres://user:${redact}@localhost:5432/app"
+}
+model User {
+  id Int @id
+}
+model Post {
+  id Int @id
+}
+`
+  const detected = parsePrismaSchema(prisma)
+  assert.deepEqual(detected, {
+    stack: 'Prisma',
+    nodes: [{ kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL', tables: ['User', 'Post'] }],
+  })
+  assert.equal(parsePrismaSchema('datasource db {\n provider = "mysql"\n}').nodes[0].engine, 'MySQL')
+  assert.equal(parsePrismaSchema('datasource db {\n provider = "sqlite"\n}').nodes[0].engine, 'SQLite')
+  assert.equal(parsePrismaSchema('datasource db {\n provider = "mongodb"\n}').nodes[0].engine, 'MongoDB')
+
+  const resources = makeInfrastructureResources(detected.nodes, 'Prisma App', detected.stack, 'Local')
+  assert.ok(exportSchema.safeParse({ format: 'stackatlas', version: 1, exportedAt: new Date().toISOString(), resources }).success)
+  assert.ok(!JSON.stringify(resources).includes(redact))
+  assert.equal(resources[1].notes, 'Tables: User, Post')
+
+  assert.equal((await readInfrastructureFile(new File([prisma], 'schema.prisma'))).stack, 'Prisma')
+  assert.equal((await parsePastedInfrastructure(prisma)).stack, 'Prisma')
+  assert.throws(() => parsePrismaSchema('not a prisma schema'), { code: 'format' })
+  assert.throws(() => parsePrismaSchema('datasource db {}'), { code: 'empty' })
+})
+
+test('Drizzle schema detection extracts dialect and table names', async () => {
+  const pgSchema = `
+import { pgTable, serial, text } from 'drizzle-orm/pg-core'
+// pgTable('ignored_comment', {})
+export const users = pgTable('users', { id: serial('id') })
+export const orders = pgTable("orders", { id: serial('id') })
+`
+  assert.deepEqual(parseDrizzleSchema(pgSchema), {
+    stack: 'Drizzle ORM',
+    nodes: [{ kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL', tables: ['users', 'orders'] }],
+  })
+  assert.deepEqual(parseDrizzleSchema(`import { mysqlTable } from 'drizzle-orm/mysql-core'\nexport const items = mysqlTable('items', {})`), {
+    stack: 'Drizzle ORM',
+    nodes: [{ kind: 'database', name: 'MySQL', engine: 'MySQL', tables: ['items'] }],
+  })
+  assert.deepEqual(parseDrizzleSchema(`import { sqliteTable } from 'drizzle-orm/sqlite-core'\nexport const logs = sqliteTable('logs', {})`), {
+    stack: 'Drizzle ORM',
+    nodes: [{ kind: 'database', name: 'SQLite', engine: 'SQLite', tables: ['logs'] }],
+  })
+
+  assert.equal((await readInfrastructureFile(new File([pgSchema], 'schema.ts'))).stack, 'Drizzle ORM')
+  assert.equal((await parsePastedInfrastructure(pgSchema)).stack, 'Drizzle ORM')
+  assert.throws(() => parseDrizzleSchema('export const x = 42'), { code: 'format' })
+})
+
+test('SQLAlchemy models detection extracts engine and table/model names', async () => {
+  const pyModels = `
+from sqlalchemy import Column, Integer, create_engine
+from sqlalchemy.orm import DeclarativeBase
+# class Ignored(Base): pass
+engine = create_engine("postgresql+psycopg://user:${redact}@localhost/db")
+
+class Base(DeclarativeBase):
+    pass
+
+class User(Base):
+    __tablename__ = 'users'
+    id = Column(Integer, primary_key=True)
+
+class AuditLog(Base):
+    id = Column(Integer, primary_key=True)
+`
+  const detected = parseSqlAlchemyModels(pyModels)
+  assert.deepEqual(detected, {
+    stack: 'SQLAlchemy',
+    nodes: [{ kind: 'database', name: 'PostgreSQL', engine: 'PostgreSQL', tables: ['users', 'AuditLog'] }],
+  })
+  assert.ok(!JSON.stringify(makeInfrastructureResources(detected.nodes, 'Py App', detected.stack, 'Local')).includes(redact))
+
+  assert.equal(parseSqlAlchemyModels('from sqlalchemy import create_engine\nengine = create_engine("sqlite:///app.db")').nodes[0].engine, 'SQLite')
+  assert.equal((await readInfrastructureFile(new File([pyModels], 'models.py'))).stack, 'SQLAlchemy')
+  assert.equal((await parsePastedInfrastructure(pyModels)).stack, 'SQLAlchemy')
+  assert.throws(() => parseSqlAlchemyModels('print("hello")'), { code: 'format' })
 })

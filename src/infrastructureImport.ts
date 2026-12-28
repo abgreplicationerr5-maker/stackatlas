@@ -4,7 +4,7 @@ export const infrastructureFileLimit = 1024 * 1024
 export const infrastructureNodeLimit = 100
 const portLimit = 20
 
-export type NodeSpec = { name: string; ports?: string[] } & (
+export type NodeSpec = { name: string; ports?: string[]; tables?: string[] } & (
   | { kind: 'service'; serviceType: Service['serviceType'] }
   | { kind: 'database'; engine: Database['engine'] }
 )
@@ -349,12 +349,126 @@ export function parseDockerfile(text: string): Detected {
   return { stack: labels.length ? stackLabel(labels) : 'Docker', nodes: [withPorts(node, last.ports)] }
 }
 
+function prismaEngine(provider: string): Database['engine'] {
+  switch (provider.toLowerCase()) {
+    case 'postgresql':
+    case 'postgres':
+    case 'cockroachdb':
+      return 'PostgreSQL'
+    case 'mysql':
+      return 'MySQL'
+    case 'sqlite':
+      return 'SQLite'
+    case 'mongodb':
+      return 'MongoDB'
+    default:
+      return 'Other'
+  }
+}
+
+function ormUrlEngine(text: string): Database['engine'] | undefined {
+  if (/\b(?:postgresql|postgres|psycopg|asyncpg)\b/i.test(text)) return 'PostgreSQL'
+  if (/\b(?:mysql|pymysql|mysqldb)\b/i.test(text)) return 'MySQL'
+  if (/\b(?:sqlite|aiosqlite)\b/i.test(text)) return 'SQLite'
+  if (/\b(?:mongodb|pymongo|motor)\b/i.test(text)) return 'MongoDB'
+  return undefined
+}
+
+function withTables(engine: Database['engine'], tables: string[]): NodeSpec {
+  const unique = [...new Set(tables)].slice(0, infrastructureNodeLimit)
+  return unique.length
+    ? { kind: 'database', name: engine, engine, tables: unique }
+    : { kind: 'database', name: engine, engine }
+}
+
+/** Read Prisma datasource provider and model names only; field attributes, URLs and credentials are never stored. */
+export function parsePrismaSchema(text: string): Detected {
+  checkSize(text)
+  const stripped = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\r\n]*/g, '')
+  const dsMatch = /\bdatasource\s+[A-Za-z_]\w*\s*\{([\s\S]*?)\}/.exec(stripped)
+  const providerMatch = dsMatch ? /\bprovider\s*=\s*["']([^"']+)["']/.exec(dsMatch[1]) : undefined
+  const models: string[] = []
+  for (const match of stripped.matchAll(/\bmodel\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{/g)) {
+    const modelName = name(match[1], /^[A-Za-z_][A-Za-z0-9_]*$/)
+    if (modelName) models.push(modelName)
+  }
+  if (!dsMatch && !models.length) throw new InfrastructureImportError('format')
+  const engine = providerMatch ? prismaEngine(providerMatch[1]) : 'Other'
+  if (!providerMatch && !models.length) throw new InfrastructureImportError('empty')
+  return { stack: 'Prisma', nodes: [withTables(engine, models)] }
+}
+
+/** Read Drizzle ORM dialect and table names only; column definitions and connection strings are never stored. */
+export function parseDrizzleSchema(text: string): Detected {
+  checkSize(text)
+  const stripped = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\r\n]*/g, '')
+  let engine: Database['engine'] | undefined
+  if (/drizzle-orm\/pg-core|\bpgTable\s*\(|\bpgSchema\s*\(/.test(stripped)) engine = 'PostgreSQL'
+  else if (/drizzle-orm\/mysql-core|\bmysqlTable\s*\(|\bmysqlSchema\s*\(/.test(stripped)) engine = 'MySQL'
+  else if (/drizzle-orm\/sqlite-core|\bsqliteTable\s*\(/.test(stripped)) engine = 'SQLite'
+
+  const tables: string[] = []
+  for (const match of stripped.matchAll(/\b(?:pgTable|mysqlTable|sqliteTable)\s*\(\s*['"`]([a-zA-Z0-9_-]+)['"`]/g)) {
+    const tableName = name(match[1], /^[a-zA-Z0-9_-]+$/)
+    if (tableName) tables.push(tableName)
+  }
+  for (const match of stripped.matchAll(/\.table\s*\(\s*['"`]([a-zA-Z0-9_-]+)['"`]/g)) {
+    const tableName = name(match[1], /^[a-zA-Z0-9_-]+$/)
+    if (tableName) tables.push(tableName)
+  }
+  if (!engine && !tables.length) throw new InfrastructureImportError('format')
+  if (!tables.length && !/drizzle-orm\/(?:pg|mysql|sqlite)-core/.test(stripped)) throw new InfrastructureImportError('empty')
+  return { stack: 'Drizzle ORM', nodes: [withTables(engine ?? 'Other', tables)] }
+}
+
+/** Read SQLAlchemy engine hints and model/table names only; column defaults and connection URLs are never stored. */
+export function parseSqlAlchemyModels(text: string): Detected {
+  checkSize(text)
+  const stripped = text.replace(/#[^\r\n]*/g, '')
+  const hasSqlAlchemy = /\b(?:sqlalchemy|sqlmodel|DeclarativeBase|__tablename__|db\.Model)\b/.test(stripped)
+  const tables: string[] = []
+
+  const classRegex = /\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*:/g
+  const classMatches = [...stripped.matchAll(classRegex)]
+  for (let i = 0; i < classMatches.length; i++) {
+    const match = classMatches[i]
+    const className = match[1]
+    const bases = match[2]
+    if (!/\b(?:Base|DeclarativeBase|db\.Model|SQLModel)\b/.test(bases)) continue
+    const start = (match.index ?? 0) + match[0].length
+    const end = i + 1 < classMatches.length ? (classMatches[i + 1].index ?? stripped.length) : stripped.length
+    const body = stripped.slice(start, end)
+    const tblMatch = /\b__tablename__\s*=\s*['"]([a-zA-Z0-9_-]+)['"]/.exec(body)
+    if (!tblMatch && /\bDeclarativeBase\b/.test(bases)) continue
+    const tableName = name(tblMatch ? tblMatch[1] : className, /^[a-zA-Z0-9_-]+$/)
+    if (tableName) tables.push(tableName)
+  }
+  for (const match of stripped.matchAll(/\bTable\s*\(\s*['"]([a-zA-Z0-9_-]+)['"]/g)) {
+    const tableName = name(match[1], /^[a-zA-Z0-9_-]+$/)
+    if (tableName) tables.push(tableName)
+  }
+
+  const engine = ormUrlEngine(stripped)
+  if (!hasSqlAlchemy && !tables.length) throw new InfrastructureImportError('format')
+  if (!tables.length && !engine) throw new InfrastructureImportError('empty')
+  return { stack: 'SQLAlchemy', nodes: [withTables(engine ?? 'Other', tables)] }
+}
+
 /** Route by the first declaration, so Compose environment entries stay inside YAML. */
 export async function parsePastedInfrastructure(text: string): Promise<Detected> {
   checkSize(text)
   const first = text.split(/\r?\n/).find((line) => /^\s*[^#\s]/.test(line))?.trimStart()
   if (!first) throw new InfrastructureImportError('empty')
   if (first.startsWith('{')) return parsePackageJson(text)
+  if (/\b(?:datasource|generator)\s+[A-Za-z_]\w*\s*\{|\bmodel\s+[A-Za-z_][A-Za-z0-9_]*\s*\{/.test(text)) {
+    return parsePrismaSchema(text)
+  }
+  if (/drizzle-orm\/(?:pg|mysql|sqlite)-core|\b(?:pgTable|mysqlTable|sqliteTable)\s*\(/.test(text)) {
+    return parseDrizzleSchema(text)
+  }
+  if (/\b__tablename__\b|\bfrom\s+sqlalchemy\b|\bimport\s+sqlalchemy\b|\bclass\s+\w+\([^)]*(?:Base|DeclarativeBase|db\.Model|SQLModel)[^)]*\)\s*:/.test(text)) {
+    return parseSqlAlchemyModels(text)
+  }
   if (/^(?:export\s+)?[\w]+\s*=/.test(first)) return parseEnvExample(text)
   if (/^(?:FROM|ARG)\s+[^:\s]/i.test(first)) return parseDockerfile(text)
   return { stack: 'Docker Compose', nodes: await parseCompose(text) }
@@ -366,6 +480,9 @@ export async function readInfrastructureFile(file: File) {
   if (filename.endsWith('.tfstate')) {
     return { stack: 'Terraform', nodes: parseTerraformState(await file.text()), projectName: undefined } as const
   }
+  if (filename.endsWith('.prisma')) return parsePrismaSchema(await file.text())
+  if (/\.(?:ts|tsx|js|jsx|mts|cts)$/.test(filename)) return parseDrizzleSchema(await file.text())
+  if (filename.endsWith('.py')) return parseSqlAlchemyModels(await file.text())
   if (/^(?:dockerfile|containerfile)(?:\..+)?$|\.dockerfile$/.test(filename)) return { ...parseDockerfile(await file.text()), projectName: undefined }
   if (/\.ya?ml$/.test(filename)) {
     return { stack: 'Docker Compose', nodes: await parseCompose(await file.text()), projectName: undefined } as const
@@ -378,18 +495,27 @@ export async function readInfrastructureFile(file: File) {
 }
 
 export function makeInfrastructureMembers(
-  nodes: readonly NodeSpec[], environment: Service['environment'], portsNote = (ports: string) => `Ports: ${ports}`,
+  nodes: readonly NodeSpec[],
+  environment: Service['environment'],
+  portsNote = (ports: string) => `Ports: ${ports}`,
+  tablesNote = (tables: string) => `Tables: ${tables}`,
 ): (Database | Service)[] {
-  return nodes.map(({ ports, ...node }) => ({
-    ...node, id: crypto.randomUUID(), notes: ports ? portsNote(ports.join(', ')) : '', environment, status: 'Paused', subscriptionIds: [],
-  }))
+  return nodes.map(({ ports, tables, ...node }) => {
+    const parts: string[] = []
+    if (ports?.length) parts.push(portsNote(ports.join(', ')))
+    if (tables?.length) parts.push(tablesNote(tables.join(', ')))
+    return {
+      ...node, id: crypto.randomUUID(), notes: parts.join(' · '), environment, status: 'Paused', subscriptionIds: [],
+    }
+  })
 }
 
 export function makeInfrastructureResources(
   nodes: readonly NodeSpec[], projectName: string, stack: string, environment: Service['environment'],
   portsNote?: (ports: string) => string,
+  tablesNote?: (tables: string) => string,
 ): Resource[] {
-  const members = makeInfrastructureMembers(nodes, environment, portsNote)
+  const members = makeInfrastructureMembers(nodes, environment, portsNote, tablesNote)
   const project: Project = {
     kind: 'project', id: crypto.randomUUID(), name: projectName, notes: '', repository: '',
     stack, status: 'Paused', nextSteps: '', subscriptionIds: [],
